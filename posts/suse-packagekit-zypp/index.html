@@ -7,7 +7,7 @@
   
   <meta name="robots" content="index, follow">
   
-  <meta name="description" content="CVE-2026-104619 and CVE-2026-104620: signed PackageKit rollback and a simulated-install root write leading to root shells on SUSE/openSUSE.">
+  <meta name="description" content="CVE-2026-104619 and CVE-2026-104620: signed PackageKit rollback and a root write during simulated install leading to root shells on SUSE/openSUSE.">
   <title>When PackageKit and ZYpp disagree: CVE-2026-104619 and CVE-2026-104620</title>
   <link rel="canonical" href="https://asimuntis.github.io/posts/suse-packagekit-zypp/">
   
@@ -33,29 +33,27 @@
     </header>
     <div class="content">
       
-      <div class="series-note">I&rsquo;ve been looking at Linux LPEs in my spare time, partly to see how good LLMs
-are at it now. They helped me dig through big codebases, compare how different
-distros did things, try ideas and chase more leads than I&rsquo;d normally have time
-for. Figuring out what was actually exploitable and getting it working
-reliably still came down to knowing the targets and testing things for real.</div>
+      <div class="series-note">I&rsquo;ve been looking at Linux LPEs in my spare time, partly to see how useful
+current LLMs are for bug hunting. They helped me search large codebases and
+try more ideas. Deciding what was real still came down to knowing the targets
+and testing on live systems.</div>
       
       
       <img class="distro-lead" src="/img/distros/opensuse.svg" alt="openSUSE logo" width="56" height="56">
       
-      <p>PackageKit is a root-owned service on the system D-Bus. Local clients send it
-package-management requests. Depending on the request, PackageKit either asks
-polkit or decides that no check is required, then hands the work to a distro
-backend. On SUSE, that&rsquo;s ZYpp. I wanted to see whether ZYpp stayed within the
-operation PackageKit had allowed. It didn&rsquo;t: I found two ways to make them
+      <p>PackageKit runs as root on the system D-Bus. Clients send package requests,
+PackageKit checks polkit when it thinks it should, then hands the work to a
+distro backend. On SUSE, that&rsquo;s ZYpp. I wanted to know whether ZYpp always did
+what PackageKit had authorized. It didn&rsquo;t. I found two ways to make them
 disagree.</p>
-<p>The first bug was a signed-package rollback. An active desktop user could
+<p>The first bug was a signed package rollback. An active desktop user could
 submit an older signed package as a normal update: PackageKit authorized
 <code>system-update</code>, then ZYpp installed it as root. SUSE PSIRT assigned
 <a href="https://www.suse.com/security/cve/CVE-2026-104619.html">CVE-2026-104619</a>. I
 used it to roll PackageKit back to a build affected by public
 <a href="https://github.com/PackageKit/PackageKit/security/advisories/GHSA-f55j-vvr9-69xv">CVE-2026-41651</a>,
-then installed a small RPM whose <code>%post</code> opened a root shell. The chain was
-rebootless on fully updated openSUSE Leap 16.0 and SLED 15 SP7 VMs.</p>
+then installed a small RPM whose <code>%post</code> opened a root shell. It worked on fully
+updated openSUSE Leap 16.0 and SLED 15 SP7 VMs. No reboot needed.</p>
 <p>The second bug made <code>InstallFiles(SIMULATE)</code> copy an RPM as root without
 authorization. The RPM <code>Name</code> controlled the destination, so <code>..</code> escaped the
 staging directory. SUSE PSIRT assigned
@@ -63,8 +61,8 @@ staging directory. SUSE PSIRT assigned
 successful <code>GetUpdates</code> refresh then made libzypp execute the planted RPM from
 its appdata plugin directory as root.</p>
 <p>For the second chain, all I needed was a regular SSH account. It went straight
-to root without a desktop session, sudo, a reboot or installing a package. This
-is what I reproduced on the builds I tested in October 2026:</p>
+to root without a desktop session, sudo, a reboot or installing a package.
+Here&rsquo;s what I got across the builds I tested in October 2026:</p>
 <table>
 	<thead>
 			<tr>
@@ -96,14 +94,14 @@ is what I reproduced on the builds I tested in October 2026:</p>
 			</tr>
 			<tr>
 					<td>openSUSE Tumbleweed</td>
-					<td>Exact older ID ignored; no rollback</td>
+					<td>Exact older ID ignored, no rollback</td>
 					<td>Root from a regular SSH account</td>
 			</tr>
 	</tbody>
 </table>
 <h2 id="cve-2026-104619-downgrading-through-updatepackages">CVE-2026-104619: downgrading through <code>UpdatePackages</code></h2>
-<p>The D-Bus interface accepts exact package IDs and transaction flags. One flag
-decides which polkit action is used:</p>
+<p><code>UpdatePackages</code> takes exact package IDs and transaction flags. One of those
+flags changes the polkit action:</p>
 <table>
 	<thead>
 			<tr>
@@ -127,10 +125,10 @@ decides which polkit action is used:</p>
 </table>
 <p>The Leap/SLED policy allows <code>system-update</code> for an active user, while
 <code>package-downgrade</code> requires administrator authentication. PackageKit selects
-the action from the caller-supplied <code>ALLOW_DOWNGRADE</code> bit
+the action from the <code>ALLOW_DOWNGRADE</code> bit sent by the caller
 (<a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/src/pk-transaction.c#L2829-L2841">PackageKit v1.2.8, <code>src/pk-transaction.c:2829-2841</code></a>).</p>
-<p>On the Leap/SLED path, ZYpp then <a href="https://github.com/PackageKit/PackageKit/blob/209aa62950e503494716fd046f8f5cb546bf57d4/backends/zypp/pk-backend-zypp.cpp#L920-L981">resolves the complete caller-supplied package
-ID</a>
+<p>On the Leap/SLED path, ZYpp then <a href="https://github.com/PackageKit/PackageKit/blob/209aa62950e503494716fd046f8f5cb546bf57d4/backends/zypp/pk-backend-zypp.cpp#L920-L981">resolves the complete package ID sent by the
+caller</a>
 and <a href="https://github.com/PackageKit/PackageKit/blob/209aa62950e503494716fd046f8f5cb546bf57d4/backends/zypp/pk-backend-zypp.cpp#L3507-L3538">marks that exact solvable for installation</a>:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>ui<span style="color:#ff7b72;font-weight:bold">::</span>Selectable<span style="color:#ff7b72;font-weight:bold">::</span>Ptr sel( ui<span style="color:#ff7b72;font-weight:bold">::</span>Selectable<span style="color:#ff7b72;font-weight:bold">::</span>get( solvable ));
 </span></span><span style="display:flex;"><span>
@@ -156,8 +154,8 @@ RPM database.</p>
 with ZYpp&rsquo;s update candidate and failed if no candidate existed.
 <a href="https://github.com/PackageKit/PackageKit/commit/209aa62950e503494716fd046f8f5cb546bf57d4">Commit <code>209aa62950e5</code></a>,
 committed on 2024-09-12, removed both steps because it assumed the incoming list
-already contained the packages to install. On the system bus, however, those
-package IDs come from an untrusted client and reach the root ZYpp backend.</p>
+already contained the packages to install. But on the system bus those package
+IDs come straight from an untrusted client and reach the root ZYpp backend.</p>
 <p>On a fresh Leap 16 GNOME VM, a normal update request moved PackageKit
 backwards:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>before=PackageKit-1.2.8-160000.5.1.x86_64
@@ -165,37 +163,26 @@ backwards:</p>
 </span></span><span style="display:flex;"><span>flags=2
 </span></span><span style="display:flex;"><span>Finished exit=1
 </span></span><span style="display:flex;"><span>after=PackageKit-1.2.8-160000.3.1.x86_64
-</span></span></code></pre></div><p><code>Finished exit=1</code> is PackageKit&rsquo;s numeric success status. With flags <code>66</code>,
-PackageKit selected <code>package-downgrade</code>, failed with <code>Failed to obtain authentication</code>, and left <code>.5.1</code> installed.</p>
-<p>For the actual exploit, I rolled PackageKit itself back to <code>.3.1</code>, a build
-predating the fix for public CVE-2026-41651. The older daemon&rsquo;s
-transaction re-invocation flaw let the PoC make PackageKit trust a loopback RPM
-repository and install a small package whose <code>%post</code> ran as root.
-CVE-2026-41651 is the second stage, not the cause of the rollback.</p>
+</span></span></code></pre></div><p><code>exit=1</code> looks like failure, but PackageKit uses <code>1</code> for success. With flags
+<code>66</code>, it selected <code>package-downgrade</code>, failed with <code>Failed to obtain authentication</code>, and left <code>.5.1</code> installed.</p>
+<p>For the actual exploit, I rolled PackageKit itself back to <code>.3.1</code>. That build
+was still vulnerable to public CVE-2026-41651. I used it to make PackageKit
+trust a loopback RPM repository and install a small package whose <code>%post</code> ran
+as root. The public CVE was the second stage. My bug was the rollback that put
+it back.</p>
 <p>On Leap, that got me root:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-console" data-lang="console"><span style="display:flex;"><span><span style="color:#8b949e">poc@localhost:~&gt; python3 poc.py --root-shell
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] uid=1001, mode=root shell
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] 1/4 rolling back PackageKit
+</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] rolling back PackageKit
 </span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[+] PackageKit-1.2.8-160000.3.1.x86_64
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] 2/4 preparing signed local repository
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] 3/4 installing proof package
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] 4/4 restoring official repository
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[+] root shell ready (euid 0)
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[+] opening bash
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">bash-5.2# whoami
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">root
 </span></span></span><span style="display:flex;"><span><span style="color:#8b949e">bash-5.2# id
 </span></span></span><span style="display:flex;"><span><span style="color:#8b949e">uid=1001(poc) gid=1001(poc) euid=0(root) groups=1001(poc) context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">bash-5.2# head -n2 /etc/shadow
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">root:!:20730::::::
-</span></span></span><span style="display:flex;"><span><span style="color:#8b949e">ftp:!:20730::::::
 </span></span></span></code></pre></div><p>Tumbleweed dodged this one because its backend takes a different branch.
 <code>is_tumbleweed()</code> sends the transaction to <code>upgrade_system()</code> and returns
-before the package-ID loop
+before the package ID loop
 (<a href="https://github.com/PackageKit/PackageKit/blob/16c3c84ab4c498cefe1668314c9efc04e0c172ab/backends/zypp/pk-backend-zypp.cpp#L3579-L3585">PackageKit v1.4.0, <code>pk-backend-zypp.cpp:3579-3585</code></a>).
 PackageKit reported success, but never even looked at the requested older ID.
 Zypper installed the same build without complaint, so the package wasn&rsquo;t the
-problem; PackageKit had simply ignored the request.</p>
+problem. PackageKit had simply ignored the request.</p>
 <h2 id="cve-2026-104620-simulate-still-copies-the-rpm">CVE-2026-104620: <code>SIMULATE</code> still copies the RPM</h2>
 <p>The second bug starts elsewhere and needs none of that rollback chain. A real
 installation of an unsigned local RPM maps to
@@ -221,18 +208,16 @@ flag, PackageKit does not ask polkit at all
 </span></span><span style="display:flex;"><span>        <span style="color:#a5d6ff">&#34;Could not copy the rpm-file into the temp-dir&#34;</span>);
 </span></span><span style="display:flex;"><span>    <span style="color:#ff7b72">return</span>;
 </span></span><span style="display:flex;"><span>}
-</span></span></code></pre></div><p><code>tag_name()</code> comes from the unsigned, attacker-controlled <code>RPMTAG_NAME</code>. The
-backend never checks that the normalized destination remains beneath <code>tmpDir</code>.
+</span></span></code></pre></div><p><code>tag_name()</code> comes from <code>RPMTAG_NAME</code> in the unsigned RPM, so I control it. The
+backend never checks whether the final path is still under <code>tmpDir</code>.
 <a href="https://github.com/openSUSE/libzypp/blob/fa8c09cdb80116e4e786e6ed4de6542dbd0648e5/zypp-logic/zypp-core/fs/PathInfo.cc#L839-L866">libzypp&rsquo;s copy helper</a>
-eventually starts:</p>
+ends up running:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>/bin/cp --remove-destination -- attacker.rpm destination
-</span></span></code></pre></div><p>The write has three constraints: <a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/backends/zypp/pk-backend-zypp.cpp#L2551-L2560">the source has to parse as an
-RPM</a>,
-the backend always adds <code>.rpm</code> to the target path, and the file written is the
-RPM itself.</p>
+</span></span></code></pre></div><p>The source still has to <a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/backends/zypp/pk-backend-zypp.cpp#L2551-L2560">parse as an RPM</a>,
+the backend adds <code>.rpm</code>, and what gets written is the RPM itself.</p>
 <h2 id="gadgets">Gadgets</h2>
 <h3 id="cronie-first-try">Cronie: first try</h3>
-<p>Cronie was the obvious first target. It does not reject the <code>.rpm</code> suffix. It
+<p>Cronie was the obvious first target. It doesn&rsquo;t reject the <code>.rpm</code> suffix. It
 logged the binary package data as malformed lines, then
 reached a valid entry stored in an RPM header field:</p>
 <pre tabindex="0"><code class="language-cron" data-lang="cron">* * * * * root /usr/bin/id &gt;/tmp/proof; rm -f /etc/cron.d/a.rpm
@@ -241,13 +226,13 @@ chain, the trigger could take a minute, and the parser errors were noisy.</p>
 <h3 id="libzypp-appdata-the-cleaner-chain">libzypp appdata: the cleaner chain</h3>
 <p>The better gadget was already sitting in libzypp:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>/usr/lib/zypp/plugins/appdata
-</span></span></code></pre></div><p>The directory is root-owned, so I cannot write there directly. PackageKit can.
-The PoC uses this RPM name:</p>
+</span></span></code></pre></div><p>Only root can write there. PackageKit can. ;)
+I used this RPM name:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>../../../../usr/lib/zypp/plugins/appdata////////a
 </span></span></code></pre></div><p>which resolves to <code>/usr/lib/zypp/plugins/appdata/a.rpm</code>.</p>
 <p>A successful repository refresh
 <a href="https://github.com/openSUSE/libzypp/blob/fa8c09cdb80116e4e786e6ed4de6542dbd0648e5/zypp/zypp/ng/repomanager.cc#L842-L883">marks the <code>RepoManager</code> dirty</a>.
-When that root <code>RepoManager</code> is destroyed, its destructor scans the directory
+When <code>RepoManager</code> is destroyed, its destructor scans the directory
 (<a href="https://github.com/openSUSE/libzypp/blob/fa8c09cdb80116e4e786e6ed4de6542dbd0648e5/zypp/zypp/ng/repomanager.cc#L274-L284">libzypp 17.38.15, <code>repomanager.cc:274-284</code></a>):</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>for_( it, entries.begin(), entries.end() )
 </span></span><span style="display:flex;"><span>{
@@ -261,23 +246,20 @@ When that root <code>RepoManager</code> is destroyed, its destructor scans the d
 </span></span><span style="display:flex;"><span>  }
 </span></span><span style="display:flex;"><span>}
 </span></span></code></pre></div><p>The <code>.rpm</code> suffix means nothing to this loader. PackageKit copied the file as
-an RPM; libzypp now sees an executable regular file in its appdata plugin
+an RPM. libzypp now sees an executable regular file in its appdata plugin
 directory and launches it as a plugin.</p>
-<p>Firing it is simple: the PoC calls PackageKit&rsquo;s unauthenticated <code>GetUpdates</code>
-query. The ZYpp backend <a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/backends/zypp/pk-backend-zypp.cpp#L2448-L2470">refreshes repositories before returning updates</a>.
-Once that refresh succeeds, the dirty <code>RepoManager</code> runs the appdata scan as it
-is destroyed.
-<code>RefreshCache</code> requires polkit authorization. <code>GetUpdates</code> does not, and it
-reaches the same loader.</p>
-<p>The appdata path avoids Cronie and the one-minute delay. It also needs an
+<p>Firing it is simple. <code>GetUpdates</code> needs no authentication and the ZYpp backend
+<a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/backends/zypp/pk-backend-zypp.cpp#L2448-L2470">refreshes repositories before returning updates</a>.
+Once the refresh succeeds and <code>RepoManager</code> dies, the scan runs. <code>RefreshCache</code>
+would need polkit. <code>GetUpdates</code> reaches the same loader without it.</p>
+<p>This path avoids Cronie and the minute wait. It also needs an
 enabled repository that refreshes successfully. Without that refresh, the RPM
 still lands as root, but libzypp does not run it.</p>
 <h3 id="the-rpmshell-polyglot">The RPM/shell polyglot</h3>
-<p>The planted file must be both a valid RPM and something the execution path can
-hand to a shell. The PoC uses the legacy 96-byte RPM lead for a newline and
-heredoc opener. <code>RPMTAG_DESCRIPTION</code> holds the terminator and command.
-Changing the Description invalidates the RPM&rsquo;s stored checksums. The builder
-recalculates them, leaving a package that RPM tools still accept.</p>
+<p>The file now had to be a valid RPM and a shell script at the same time. I used
+the legacy 96-byte RPM lead for a newline and heredoc opener.
+<code>RPMTAG_DESCRIPTION</code> holds the terminator and command. Putting a command there
+breaks the RPM checksums, so I fixed them before writing the RPM.</p>
 <p>To <code>/bin/sh</code>, the useful part looks like this:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-sh" data-lang="sh"><span style="display:flex;"><span>: <span style="color:#a5d6ff">&lt;&lt;&#39;RPMEND&#39;
 </span></span></span><span style="display:flex;"><span><span style="color:#a5d6ff">... RPM bytes before RPMTAG_DESCRIPTION ...
@@ -288,29 +270,19 @@ recalculates them, leaving a package that RPM tools still accept.</p>
 <a href="https://github.com/openSUSE/libzypp/blob/fa8c09cdb80116e4e786e6ed4de6542dbd0648e5/zypp-logic/zypp-core/ng/io/forkspawnengine.cc#L404-L408"><code>execvp()</code></a>.
 The underlying <code>execve()</code> fails with <code>ENOEXEC</code>, so glibc retries the file
 through <code>/bin/sh</code>. The heredoc skips forward to its terminator in
-<code>RPMTAG_DESCRIPTION</code>; the next line starts <code>/tmp/pkz/h</code>, removes the planted
+<code>RPMTAG_DESCRIPTION</code>. The next line starts <code>/tmp/pkz/h</code>, removes the planted
 file and exits before the shell reaches the remaining RPM bytes. The RPM has
 no scriptlets and is never installed.</p>
-<p>libzypp only runs files that root can execute.
-<code>/bin/cp --remove-destination</code> kept the RPM&rsquo;s mode, so a <code>0644</code> payload landed
-as root but stopped at <code>userMayRX()</code>. Since the attacker owns the source RPM,
-<code>chmod 0755 payload.rpm</code> is enough.</p>
+<p>One last catch: libzypp only runs files with an executable bit.
+<code>/bin/cp --remove-destination</code> kept the RPM&rsquo;s mode, so a <code>0644</code> payload stopped
+at <code>userMayRX()</code>. Since I own the source RPM, <code>chmod 0755 payload.rpm</code> is
+enough.</p>
 <p>A setuid shell in <code>/tmp</code> was a dead end on Tumbleweed because <code>/tmp</code> was
 mounted <code>nosuid</code>. Moving it elsewhere would only make the PoC depend on the
 target&rsquo;s mount layout.</p>
-<p>With the payload ready, I can pop a root shell like this:</p>
-<ul>
-<li>I send <code>InstallFiles(SIMULATE)</code> with the crafted RPM; PackageKit hands it to
-the root ZYpp backend.</li>
-<li>The malicious RPM <code>Name</code> makes the backend copy it into
-<code>/usr/lib/zypp/plugins/appdata/</code>.</li>
-<li><code>GetUpdates</code> needs no authentication; its refresh leaves <code>RepoManager</code> dirty.</li>
-<li>Its destructor scans the appdata directory and starts the executable RPM as
-a plugin.</li>
-<li>The command in <code>RPMTAG_DESCRIPTION</code> starts a PTY helper that the PoC staged
-in <code>/tmp</code>.</li>
-<li>I connect to its Unix socket and get an interactive root shell.</li>
-</ul>
+<p>With the RPM ready, <code>InstallFiles(SIMULATE)</code> put it in appdata and <code>GetUpdates</code>
+made libzypp launch it. Its command started a PTY helper, then I connected over
+a Unix socket:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-console" data-lang="console"><span style="display:flex;"><span><span style="color:#8b949e">$</span> chmod <span style="color:#a5d6ff">0755</span> payload.rpm
 </span></span><span style="display:flex;"><span><span style="color:#8b949e">$</span> python3 pwn.py
 </span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] sending simulated install
