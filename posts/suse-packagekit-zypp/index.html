@@ -100,8 +100,9 @@ Here&rsquo;s what I got across the builds I tested in October 2026:</p>
 	</tbody>
 </table>
 <h2 id="cve-2026-104619-downgrading-through-updatepackages">CVE-2026-104619: downgrading through <code>UpdatePackages</code></h2>
-<p><code>UpdatePackages</code> takes exact package IDs and transaction flags. One of those
-flags changes the polkit action:</p>
+<p>For the first one, I left <code>ALLOW_DOWNGRADE</code> out and gave <code>UpdatePackages</code> the
+exact ID of an older package. PackageKit treated it as a normal system update but
+ZYpp installed the older build anyway:</p>
 <table>
 	<thead>
 			<tr>
@@ -148,7 +149,7 @@ candidate (<code>sel-&gt;updateCandidateObj()</code>), and it does not reject an
 when <code>ALLOW_DOWNGRADE</code> is absent. ZYpp still resolves
 dependencies, so matching older packages can be installed without forcing the
 RPM database.</p>
-<p>PackageKit used to stop this. The 2013 fix for
+<p>Seems that PackageKit used to stop this. The 2013 fix for
 <a href="https://www.suse.com/security/cve/CVE-2013-1764.html">CVE-2013-1764</a>
 <a href="https://github.com/PackageKit/PackageKit/commit/d3d14631042237bcfe6fb30a60e59bb6d94af425">replaced the requested package</a>
 with ZYpp&rsquo;s update candidate and failed if no candidate existed.
@@ -165,11 +166,8 @@ backwards:</p>
 </span></span><span style="display:flex;"><span>after=PackageKit-1.2.8-160000.3.1.x86_64
 </span></span></code></pre></div><p><code>exit=1</code> looks like failure, but PackageKit uses <code>1</code> for success. With flags
 <code>66</code>, it selected <code>package-downgrade</code>, failed with <code>Failed to obtain authentication</code>, and left <code>.5.1</code> installed.</p>
-<p>For the actual exploit, I rolled PackageKit itself back to <code>.3.1</code>. That build
-was still vulnerable to public CVE-2026-41651. I used it to make PackageKit
-trust a loopback RPM repository and install a small package whose <code>%post</code> ran
-as root. The public CVE was the second stage. My bug was the rollback that put
-it back.</p>
+<p>For the actual exploit, I rolled PackageKit back to <code>.3.1</code>. That build
+was still vulnerable to public CVE-2026-41651..</p>
 <p>On Leap, that got me root:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-console" data-lang="console"><span style="display:flex;"><span><span style="color:#8b949e">poc@localhost:~&gt; python3 poc.py --root-shell
 </span></span></span><span style="display:flex;"><span><span style="color:#8b949e">[*] rolling back PackageKit
@@ -182,9 +180,9 @@ before the package ID loop
 (<a href="https://github.com/PackageKit/PackageKit/blob/16c3c84ab4c498cefe1668314c9efc04e0c172ab/backends/zypp/pk-backend-zypp.cpp#L3579-L3585">PackageKit v1.4.0, <code>pk-backend-zypp.cpp:3579-3585</code></a>).
 PackageKit reported success, but never even looked at the requested older ID.
 Zypper installed the same build without complaint, so the package wasn&rsquo;t the
-problem. PackageKit had simply ignored the request.</p>
+problem. PackageKit simply ignored the request.</p>
 <h2 id="cve-2026-104620-simulate-still-copies-the-rpm">CVE-2026-104620: <code>SIMULATE</code> still copies the RPM</h2>
-<p>The second bug starts elsewhere and needs none of that rollback chain. A real
+<p>The second bug is a separate chain. A real
 installation of an unsigned local RPM maps to
 <code>org.freedesktop.packagekit.package-install-untrusted</code>. With the <code>SIMULATE</code>
 flag, PackageKit does not ask polkit at all
@@ -217,7 +215,7 @@ ends up running:</p>
 the backend adds <code>.rpm</code>, and what gets written is the RPM itself.</p>
 <h2 id="gadgets">Gadgets</h2>
 <h3 id="cronie-first-try">Cronie: first try</h3>
-<p>Cronie was the obvious first target. It doesn&rsquo;t reject the <code>.rpm</code> suffix. It
+<p>Cronie was the first target. It doesn&rsquo;t reject the <code>.rpm</code> suffix. It
 logged the binary package data as malformed lines, then
 reached a valid entry stored in an RPM header field:</p>
 <pre tabindex="0"><code class="language-cron" data-lang="cron">* * * * * root /usr/bin/id &gt;/tmp/proof; rm -f /etc/cron.d/a.rpm
@@ -251,13 +249,14 @@ directory and launches it as a plugin.</p>
 <p>Firing it is simple. <code>GetUpdates</code> needs no authentication and the ZYpp backend
 <a href="https://github.com/PackageKit/PackageKit/blob/09ef076e065ede945a3f827d6ba2b2b5889c9982/backends/zypp/pk-backend-zypp.cpp#L2448-L2470">refreshes repositories before returning updates</a>.
 Once the refresh succeeds and <code>RepoManager</code> dies, the scan runs. <code>RefreshCache</code>
-would need polkit. <code>GetUpdates</code> reaches the same loader without it.</p>
-<p>This path avoids Cronie and the minute wait. It also needs an
+would need polkit, but <code>GetUpdates</code> reaches the same loader without it.</p>
+<p>This path avoids Cronie and the delay. It also needs an
 enabled repository that refreshes successfully. Without that refresh, the RPM
 still lands as root, but libzypp does not run it.</p>
 <h3 id="the-rpmshell-polyglot">The RPM/shell polyglot</h3>
-<p>The file now had to be a valid RPM and a shell script at the same time. I used
-the legacy 96-byte RPM lead for a newline and heredoc opener.
+<p>Now for the slightly cursed part: the same file had to be a valid RPM and a
+shell script. ;) I used the legacy 96-byte RPM lead for a newline and heredoc
+opener.
 <code>RPMTAG_DESCRIPTION</code> holds the terminator and command. Putting a command there
 breaks the RPM checksums, so I fixed them before writing the RPM.</p>
 <p>To <code>/bin/sh</code>, the useful part looks like this:</p>
@@ -273,7 +272,7 @@ through <code>/bin/sh</code>. The heredoc skips forward to its terminator in
 <code>RPMTAG_DESCRIPTION</code>. The next line starts <code>/tmp/pkz/h</code>, removes the planted
 file and exits before the shell reaches the remaining RPM bytes. The RPM has
 no scriptlets and is never installed.</p>
-<p>One last catch: libzypp only runs files with an executable bit.
+<p>One last thing: libzypp only runs files with an executable bit.
 <code>/bin/cp --remove-destination</code> kept the RPM&rsquo;s mode, so a <code>0644</code> payload stopped
 at <code>userMayRX()</code>. Since I own the source RPM, <code>chmod 0755 payload.rpm</code> is
 enough.</p>
