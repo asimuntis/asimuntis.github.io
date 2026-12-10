@@ -1,0 +1,4 @@
+https://asimuntis.github.io/
+https://asimuntis.github.io/posts/
+https://asimuntis.github.io/posts/suse-packagekit-zypp/
+https://asimuntis.github.io/posts/fedora-dnf5daemon-root-file-read/

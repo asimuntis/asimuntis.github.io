@@ -1,3 +1,4 @@
 User-agent: *
 Allow: /
 Sitemap: https://asimuntis.github.io/sitemap.xml
+Sitemap: https://asimuntis.github.io/sitemap.txt
