@@ -37,11 +37,12 @@
       <img class="distro-lead" src="/img/distros/fedora.svg" alt="Fedora logo" width="56" height="56">
 
       <p>After finding the <a href="https://asimuntis.github.io/posts/fedora-dnf5daemon-root-file-read/">DNF5 arbitrary file read</a>, I kept poking around the D-Bus API. Most of
-it was boring. I was a bit curious about what would happen if I set both
+it was boring. I got curious what would happen if I set both
 <code>downloadonly=true</code> and <code>offline=true</code>. What exactly is there to do
 offline if I&rsquo;m only downloading packages?</p>
-<p>Nothing was installed, but DNF5 still wrote the selected comps group to disk as
-root. Comps is just DNF&rsquo;s XML for package groups.</p>
+<p>Nothing got installed, but DNF5 still wrote an XML file to disk as root. It
+contained the definition of the package group I&rsquo;d selected (comps in DNF
+terminology).</p>
 <p>What caught my eye was how it chose the filename. ;))</p>
 <p>This was Fedora 44 Workstation, DNF5 5.4.8.0, SELinux enforcing.
 I needed third-party repos enabled for my PoC, but the bug itself was there on a
