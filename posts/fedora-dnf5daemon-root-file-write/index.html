@@ -121,10 +121,10 @@ thought it was using the PyCharm repo and happily loaded my comps.</p>
 <p>That <code>gpgcheck=1</code> only checks RPMs. <code>repo_gpgcheck</code> was off, and all I
 needed was the comps metadata.</p>
 <p>Getting custom comps onto COPR was probably the most annoying part of this whole
-thing. New Pulp projects
+thing. New COPR projects used Pulp as their repository backend. The Pulp backend
 accepted my <code>comps.xml</code> but left it out of <code>repomd.xml</code>. I forked an older
-project, kept the old backend, and this time the metadata showed up. The payload is
-still in my public COPR project:
+project that still used the old backend, and this time the metadata showed up.
+The payload is still in my public COPR project:
 <a href="https://download.copr.fedorainfracloud.org/results/asimuntis/dnf-comps-pam-manual-20261026/fedora-44-x86_64/">asimuntis/dnf-comps-pam-manual-20261026</a>.</p>
 <p>My group didn&rsquo;t install anything, which was fine by me. I was only interested in
 its ID and name anyway:</p>
