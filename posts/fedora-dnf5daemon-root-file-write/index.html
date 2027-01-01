@@ -36,19 +36,10 @@
 
       <img class="distro-lead" src="/img/distros/fedora.svg" alt="Fedora logo" width="56" height="56">
 
-      <p>After finding the <a href="https://asimuntis.github.io/posts/fedora-dnf5daemon-root-file-read/">DNF5 arbitrary file read</a>, I kept poking around the D-Bus API. Most of
-it was boring. I got curious what would happen if I set both
-<code>downloadonly=true</code> and <code>offline=true</code>. What exactly is there to do
-offline if I&rsquo;m only downloading packages?</p>
-<p>Nothing got installed, but DNF5 still wrote an XML file to disk as root. It
-contained the definition of the package group I&rsquo;d selected (comps in DNF
-terminology).</p>
-<p>What caught my eye was how it chose the filename. ;))</p>
-<p>This was Fedora 44 Workstation, DNF5 5.4.8.0, SELinux enforcing.
-I needed third-party repos enabled for my PoC, but the bug itself was there on a
-default install too.</p>
-<p>Red Hat confirmed Fedora 44 and 45 are affected. This became
-<a href="https://access.redhat.com/security/cve/cve-2026-144748">CVE-2026-144748</a>.</p>
+      <p>I tried a few more D-Bus calls as a normal user after finding the <a href="https://asimuntis.github.io/posts/fedora-dnf5daemon-root-file-read/">DNF5 arbitrary file read</a>. Most of it was boring. I took the &ldquo;only&rdquo; in <code>downloadonly=true</code> quite literally, even when I set <code>offline=true</code> as well. Nothing got installed, yet XML file appeared under <code>/var/lib/dnf/offline/comps/</code>, owned by root.</p>
+<p>I had a look inside and there was the package group I&rsquo;d selected (comps in DNF terminology). Then I noticed DNF5 had used the group ID to name the file. ;))</p>
+<p>I was on Fedora 44 Workstation with DNF5 5.4.8.0, SELinux enforcing. I needed third-party repos enabled for my PoC, but the bug itself was there on a default install too.</p>
+<p>Red Hat confirmed both Fedora 44 and 45 are affected (<a href="https://access.redhat.com/security/cve/cve-2026-144748">CVE-2026-144748</a>).</p>
 <h2 id="download-only-apparently">Download only&hellip; apparently</h2>
 <p>Both flags show up in
 <a href="https://github.com/rpm-software-management/dnf5/blob/1b2de4bdc2f25a6de2884fb2cf81f80a8ce2a567/dnf5daemon-server/services/goal/goal.cpp#L390-L420"><code>Goal.do_transaction()</code></a>:</p>
@@ -68,9 +59,9 @@ default install too.</p>
 </span></span><span style="display:flex;"><span><span style="color:#ff7b72">bool</span> offline <span style="color:#ff7b72;font-weight:bold">=</span> dnfdaemon<span style="color:#ff7b72;font-weight:bold">::</span>key_value_map_get<span style="color:#ff7b72;font-weight:bold">&lt;</span><span style="color:#ff7b72">bool</span><span style="color:#ff7b72;font-weight:bold">&gt;</span>(options, <span style="color:#a5d6ff">&#34;offline&#34;</span>, false);
 </span></span><span style="display:flex;"><span><span style="color:#ff7b72">if</span> (offline)
 </span></span><span style="display:flex;"><span>    session.store_transaction_offline(downloadonly);
-</span></span></code></pre></div><p>With <code>downloadonly=true</code>, DNF5 skips that polkit check. So far so good, I&rsquo;m only
-downloading packages. A few lines down, there&rsquo;s <code>offline=true</code> again.</p>
-<p>I followed that into
+</span></span></code></pre></div><p>DNF5 skips that polkit check if I set <code>downloadonly=true</code>. So far so good, I&rsquo;m
+only downloading packages. A few lines down there&rsquo;s <code>offline=true</code> again, so I had a
+look at
 <a href="https://github.com/rpm-software-management/dnf5/blob/1b2de4bdc2f25a6de2884fb2cf81f80a8ce2a567/dnf5daemon-server/session.cpp#L358-L413"><code>Session::store_transaction_offline()</code></a>.
 It downloads and tests the transaction, then saves the comps data:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#ff7b72">const</span> <span style="color:#ff7b72">auto</span> <span style="color:#ff7b72;font-weight:bold">&amp;</span> comps_location <span style="color:#ff7b72;font-weight:bold">=</span> offline_destdir <span style="color:#ff7b72;font-weight:bold">/</span> <span style="color:#a5d6ff">&#34;comps&#34;</span>;
@@ -92,14 +83,12 @@ This ID:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>/home/poc/dnf-comps-link
 </span></span></code></pre></div><p>becomes:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>/home/poc/dnf-comps-link.xml
-</span></span></code></pre></div><p>That path was in my home, so I put a symlink there. For the first test I pointed
-it at a harmless file in my home directory. Sure enough, root wrote the XML
-there.</p>
-<p>I ended up pointing it here:</p>
+</span></span></code></pre></div><p>At first I only played with this inside my homedir - output came back owned by
+root, so I changed the symlink to:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>/home/poc/dnf-comps-link.xml -&gt; /etc/pam.d/su
 </span></span></code></pre></div><h2 id="borrowing-the-pycharm-copr">Borrowing the PyCharm COPR</h2>
-<p>Okay, so I could pick the filename. How much control did I have over the XML
-itself?</p>
+<p>I could pick the filename but I still wasn&rsquo;t sure how much of the XML I could
+control.</p>
 <p><a href="https://docs.copr.fedorainfracloud.org/">COPR</a> is Fedora&rsquo;s public build service,
 where each project gets its own DNF repository. On Fedora 44 Workstation,
 enabling third-party repos also enabled the bundled PyCharm COPR repository.</p>
@@ -118,12 +107,13 @@ copies it into libdnf5&rsquo;s repository variables:</p>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>44&amp;x=/../../../asimuntis/dnf-comps-pam-manual-20261026/fedora-44
 </span></span></code></pre></div><p>The path traversal walked out of PyCharm and into my COPR project. DNF5 still
 thought it was using the PyCharm repo and happily loaded my comps.</p>
-<p>That <code>gpgcheck=1</code> only checks RPMs. <code>repo_gpgcheck</code> was off, and all I
-needed was the comps metadata.</p>
-<p>Getting custom comps onto COPR was probably the most annoying part of this whole
-thing. New COPR projects used Pulp as their repository backend. The Pulp backend
-accepted my <code>comps.xml</code> but left it out of <code>repomd.xml</code>. I forked an older
-project that still used the old backend, and this time the metadata showed up.
+<p><code>gpgcheck=1</code> looked useful at first, but it only covered RPMs. I wasn&rsquo;t
+installing one and <code>repo_gpgcheck</code> was off - so it seemed the comps metadata was
+all I needed.</p>
+<p>Getting custom comps onto COPR took most of the time. New projects used Pulp as
+their repository backend. Mine accepted <code>comps.xml</code> just fine but left it out
+of <code>repomd.xml</code>, so I forked an older one that still had the old backend and
+regenerated the metadata there - this time the group appeared..
 The payload is still in my public COPR project:
 <a href="https://download.copr.fedorainfracloud.org/results/asimuntis/dnf-comps-pam-manual-20261026/fedora-44-x86_64/">asimuntis/dnf-comps-pam-manual-20261026</a>.</p>
 <p>My group didn&rsquo;t install anything, which was fine by me. I was only interested in
@@ -138,10 +128,9 @@ its ID and name anyway:</p>
 </span></span></code></pre></div><h2 id="xml-to-pam">XML to PAM</h2>
 <p>My first shell used <code>/etc/cron.d</code>. Cronie skipped the XML junk and accepted a
 cron line I put in the group name. I got tired of waiting for the next minute. PAM was nicer.</p>
-<p>The group name landed inside DNF5’s XML. Most of the XML was garbage to PAM, but
-<a href="https://github.com/linux-pam/linux-pam/blob/fe03a10115c082a8486ccbab7462139d7e4bb067/libpam/pam_handlers.c#L71-L162"><code>pam_handlers.c</code></a>
-kept parsing until it hit my valid <code>auth optional</code> line. <code>pam_exec</code> ran my command
-before <code>su</code> failed.</p>
+<p>I changed symlink to <code>/etc/pam.d/su</code>. PAM complained about the XML lines but kept
+going - it eventually reached my valid <code>auth optional</code> line and <code>pam_exec</code> ran
+it before <code>su</code> failed.</p>
 <h2 id="getting-root">Getting root</h2>
 <div class="highlight"><pre tabindex="0" style="color:#e6edf3;background-color:#0d1117;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-console" data-lang="console"><span style="display:flex;"><span><span style="color:#8b949e">$</span> python3 poc.py asimuntis/dnf-comps-pam-manual-20261026
 </span></span><span style="display:flex;"><span><span style="color:#8b949e">bash-5.3# id
